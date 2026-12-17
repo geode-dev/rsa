@@ -1,0 +1,193 @@
+-- The local device (this machine)
+CREATE TABLE devices (
+    id              TEXT PRIMARY KEY,          -- UUID
+    name            TEXT NOT NULL,             -- "My MacBook", "Pixel 8"
+    os              TEXT NOT NULL,             -- 'windows' | 'macos' | 'linux' | 'android'
+    capabilities    TEXT NOT NULL,             -- JSON: ["clipboard","files","cast","handoff"]
+    public_key      TEXT NOT NULL,             -- X25519 key for E2E
+    last_seen       TEXT NOT NULL,             -- ISO timestamp
+    is_local        INTEGER DEFAULT 0          -- 1 if this is the current device
+);
+
+-- Trust relationship between two devices (trust-on-first-use)
+CREATE TABLE pairings (
+    id              TEXT PRIMARY KEY,
+    local_device_id TEXT NOT NULL REFERENCES devices(id),
+    remote_device_id TEXT NOT NULL REFERENCES devices(id),
+    shared_secret   TEXT NOT NULL,             -- derived from X25519 ECDH
+    paired_at       TEXT NOT NULL,
+    last_verified   TEXT NOT NULL,
+    revoked         INTEGER DEFAULT 0
+);   
+
+Core Entities
+-- The local device (this machine)
+CREATE TABLE devices (
+    id              TEXT PRIMARY KEY,          -- UUID
+    name            TEXT NOT NULL,             -- "My MacBook", "Pixel 8"
+    os              TEXT NOT NULL,             -- 'windows' | 'macos' | 'linux' | 'android'
+    capabilities    TEXT NOT NULL,             -- JSON: ["clipboard","files","cast","handoff"]
+    public_key      TEXT NOT NULL,             -- X25519 key for E2E
+    last_seen       TEXT NOT NULL,             -- ISO timestamp
+    is_local        INTEGER DEFAULT 0          -- 1 if this is the current device
+);
+
+-- Trust relationship between two devices (trust-on-first-use)
+CREATE TABLE pairings (
+    id              TEXT PRIMARY KEY,
+    local_device_id TEXT NOT NULL REFERENCES devices(id),
+    remote_device_id TEXT NOT NULL REFERENCES devices(id),
+    shared_secret   TEXT NOT NULL,             -- derived from X25519 ECDH
+    paired_at       TEXT NOT NULL,
+    last_verified   TEXT NOT NULL,
+    revoked         INTEGER DEFAULT 0
+);
+
+Clipboard Module
+CREATE TABLE clipboard_entries (
+    id              TEXT PRIMARY KEY,
+    source_device   TEXT NOT NULL REFERENCES devices(id),
+    content_type    TEXT NOT NULL,             -- 'text' | 'image' | 'html' | 'file_ref'
+    content         BLOB,                      -- raw bytes (text, image, serialized HTML)
+    metadata        TEXT,                      -- JSON: {mimeType, fileName, size, ...}
+    created_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL,             -- TTL (e.g. 5 min)
+    consumed_by     TEXT                       -- device id that pasted it (nullable)
+);
+
+CREATE INDEX idx_clipboard_source ON clipboard_entries(source_device, created_at DESC);
+
+File Sharing Module
+CREATE TABLE file_transfers (
+    id              TEXT PRIMARY KEY,
+    sender_id       TEXT NOT NULL REFERENCES devices(id),
+    receiver_id     TEXT NOT NULL REFERENCES devices(id),
+    file_name       TEXT NOT NULL,
+    file_size       INTEGER NOT NULL,
+    mime_type       TEXT,
+    status          TEXT NOT NULL DEFAULT 'offered',
+                -- 'offered' → 'accepted' → 'transferring' → 'complete' | 'cancelled' | 'failed'
+    progress        REAL DEFAULT 0,            -- 0.0 to 1.0
+    checksum_sha256 TEXT,                      -- verified on receipt
+    created_at      TEXT NOT NULL,
+    completed_at    TEXT
+);
+
+CREATE TABLE file_chunks (
+    transfer_id     TEXT NOT NULL REFERENCES file_transfers(id),
+    chunk_index     INTEGER NOT NULL,
+    offset          INTEGER NOT NULL,
+    size            INTEGER NOT NULL,
+    received        INTEGER DEFAULT 0,
+    PRIMARY KEY (transfer_id, chunk_index)
+);
+
+Handoff Module
+CREATE TABLE handoff_sessions (
+    id              TEXT PRIMARY KEY,
+    source_device   TEXT NOT NULL REFERENCES devices(id),
+    target_device   TEXT NOT NULL REFERENCES devices(id),
+    content_type    TEXT NOT NULL,             -- 'url' | 'file' | 'app_state'
+    payload         TEXT NOT NULL,             -- JSON: {url, filePath, appBundleId, state...}
+    status          TEXT NOT NULL DEFAULT 'pending',
+                -- 'pending' → 'accepted' → 'completed' | 'expired'
+    created_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL              -- short TTL (~30s)
+);
+
+Cast Module
+CREATE TABLE cast_sessions (
+    id              TEXT PRIMARY KEY,
+    source_device   TEXT NOT NULL REFERENCES devices(id),
+    target_device   TEXT NOT NULL REFERENCES devices(id),
+    source_type     TEXT NOT NULL,             -- 'window' | 'screen' | 'app'
+    source_id       TEXT,                      -- window handle / app id
+    fps             INTEGER DEFAULT 30,
+    codec           TEXT DEFAULT 'h264',
+    status          TEXT NOT NULL DEFAULT 'starting',
+                -- 'starting' → 'active' → 'stopped'
+    started_at      TEXT NOT NULL,
+    stopped_at      TEXT
+);
+
+Shared Desk Module
+CREATE TABLE desk_rooms (
+    id              TEXT PRIMARY KEY,
+    room_name       TEXT NOT NULL,             -- mDNS instance name
+    created_at      TEXT NOT NULL
+);
+
+CREATE TABLE desk_participants (
+    room_id         TEXT NOT NULL REFERENCES desk_rooms(id),
+    device_id       TEXT NOT NULL REFERENCES devices(id),
+    joined_at       TEXT NOT NULL,
+    PRIMARY KEY (room_id, device_id)
+);
+
+CREATE TABLE desk_items (
+    id              TEXT PRIMARY KEY,
+    room_id         TEXT NOT NULL REFERENCES desk_rooms(id),
+    source_device   TEXT NOT NULL REFERENCES devices(id),
+    item_type       TEXT NOT NULL,             -- 'file' | 'link' | 'note' | 'clipboard_ref'
+    title           TEXT,
+    payload         BLOB,                      -- file bytes, URL, note text, or clipboard entry id
+    position_x      REAL DEFAULT 0,            -- for visual layout on the desk
+    position_y      REAL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    pinned          INTEGER DEFAULT 0
+);
+
+┌─────────────────────────────────────────────────┐
+│  .NET "Continuity" Agent (tray app / MAUI)      │
+│                                                  │
+│  ┌──────────┐ ┌──────────┐ ┌──────────────────┐ │
+│  │ Clipboard│ │ File     │ │ Handoff / Cast   │ │
+│  │ Module   │ │ Module   │ │ Module           │ │
+│  └────┬─────┘ └────┬─────┘ └────────┬─────────┘ │
+│       │             │                │            │
+│  ┌────┴─────────────┴────────────────┴─────────┐ │
+│  │         Transport Layer (QUIC + mDNS)       │ │
+│  │     Shiny.NET (discovery) + System.Net.Quic │ │
+│  └────────────────────┬────────────────────────┘ │
+│                       │                         │
+│  ┌────────────────────┴────────────────────────┐ │
+│  │     SignalR Hub (real-time coordination)    │ │
+│  │     SQLite (local state, pairing, history)  │ │
+│  └─────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────┘
+         ↕ (mDNS + QUIC, no cloud)
+┌─────────────────────────────────────────────────┐
+│  Other paired devices (same agent)              │
+└─────────────────────────────────────────────────┘   
+
+No cloud. No account. No server. ⁠ Every device is both client and server. Pairing is trust-on-first-use (like SSH). ⁠ This is the same trust model as AirDrop.
+
+| Concern | Library |
+|---|---|
+| mDNS / SSDP discovery | :inlineEntity{type="inline_entity" conversation="09eea31bcf034e438005309da6e3879cfd86" name="Shiny.NET" about="null" nonce="null" sig="null"} (cross-platform) |
+| QUIC transport | `System.Net.Quic` (built into .NET 8+) |
+| Real-time coordination | :inlineEntity{type="inline_entity" conversation="09eea31bcf034e438005309da6e3879cfd86" name="SignalR" about="null" nonce="null" sig="null"} (ASP.NET Core) |
+| Local state | :inlineEntity{type="inline_entity" conversation="09eea31bcf034e438005309da6e3879cfd86" name="SQLite" about="null" nonce="null" sig="null"} + EF Core |
+| Desktop UI (Windows) | WPF or :inlineEntity{type="inline_entity" conversation="09eea31bcf034e438005309da6e3879cfd86" name="Avalonia" about="null" nonce="null" sig="null"} |
+| Mobile (Android) | :inlineEntity{type="inline_entity" conversation="09eea31bcf034e438005309da6e3879cfd86" name=".NET&#32;MAUI" about="null" nonce="null" sig="null"} |
+| Screen capture (casting) | `Windows.Graphics.Capture` (Win) / X11 (Linux) |
+| E2E encryption | `System.Security.Cryptography` (ChaCha20-Poly1305) |
+
+| Decision | Rationale |
+|---|---|
+| `devices` holds *remote* devices too | Every device stores the full peer list; no central server |
+| `pairings` is symmetric but stored per-device | Each device stores its own view; no shared DB |
+| Clipboard has `consumed_by` | Once pasted, it's marked consumed so it doesn't re-sync |
+| `file_chunks` tracks per-chunk receipt | Enables resume on disconnect (QUIC streams can drop) |
+| Handoff has a short TTL | Prevents stale "open this" prompts from piling up |
+| Desk items have `position_x/y` | Lets you arrange items spatially on the shared surface |
+| All timestamps are ISO 8601 UTC | Avoids timezone bugs across mixed-OS devices |
+
+devices ──1:1── pairings ──1:1── devices
+  │
+  ├── clipboard_entries (source → consumed_by)
+  ├── file_transfers (sender → receiver)
+  │       └── file_chunks
+  ├── handoff_sessions (source → target)
+  ├── cast_sessions (source → target)
+  └── desk_participants ── desk_rooms ── desk_items   
