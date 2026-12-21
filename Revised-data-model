@@ -1,0 +1,223 @@
+erDiagram
+    COUNTRY ||--o{ AIRPORT : has
+    AIRLINE ||--o{ AIRCRAFT : owns
+    AIRCRAFT_MODEL ||--o{ AIRCRAFT : type_of
+    AIRCRAFT ||--o{ AIRCRAFT_CABIN : configured_with
+    CABIN_CLASS ||--o{ AIRCRAFT_CABIN : classifies
+    AIRCRAFT_CABIN ||--o{ AIRCRAFT_SEAT : contains
+    SEAT_CATEGORY ||--o{ AIRCRAFT_SEAT : classifies
+    AIRCRAFT ||--o{ FLIGHT : assigned_to
+    AIRPORT ||--o{ FLIGHT : origin
+    AIRPORT ||--o{ FLIGHT : destination
+    FLIGHT ||--o{ FLIGHT_CABIN : offers
+    CABIN_CLASS ||--o{ FLIGHT_CABIN : classifies
+    FLIGHT ||--o{ FLIGHT_SEAT_FEE : prices_seats
+    SEAT_CATEGORY ||--o{ FLIGHT_SEAT_FEE : priced_by
+    FLIGHT ||--o{ FLIGHT_ANCILLARY : offers_extras
+    ANCILLARY_PRODUCT ||--o{ FLIGHT_ANCILLARY : offered_as
+    USER ||--o{ BOOKING : makes
+    USER ||--o{ AUDIT_LOG : performs
+    BOOKING ||--|{ BOOKING_SEGMENT : contains
+    FLIGHT ||--o{ BOOKING_SEGMENT : booked_in
+    CABIN_CLASS ||--o{ BOOKING_SEGMENT : travelled_in
+    BOOKING ||--|{ PASSENGER : has
+    BOOKING ||--o{ PAYMENT : paid_by
+    PASSENGER ||--o| TICKET : holds
+    PASSENGER ||--o{ SEAT_RESERVATION : sits_in
+    BOOKING_SEGMENT ||--o{ SEAT_RESERVATION : for_segment
+    AIRCRAFT_SEAT ||--o{ SEAT_RESERVATION : reserved_as
+    PASSENGER ||--o{ BOOKING_ANCILLARY : buys
+    BOOKING_SEGMENT ||--o{ BOOKING_ANCILLARY : on_segment
+    ANCILLARY_PRODUCT ||--o{ BOOKING_ANCILLARY : sold_as
+    PROMOTION ||--o{ COUPON_CODE : has
+    COUPON_CODE ||--o{ PROMOTION_REDEMPTION : redeemed_as
+    BOOKING ||--o| PROMOTION_REDEMPTION : records
+
+    COUNTRY { string Code PK
+        string Name }
+    AIRPORT { int Id PK
+        string IataCode UK
+        string Name
+        string City
+        string CountryCode FK
+        string TimeZoneId
+        bool IsActive }
+    AIRLINE { int Id PK
+        string Code UK
+        string Name
+        bool IsOperator
+        bool IsActive }
+    AIRCRAFT_MODEL { int Id PK
+        string Manufacturer
+        string ModelName }
+    AIRCRAFT { int Id PK
+        string RegistrationNo UK
+        int AircraftModelId FK
+        int AirlineId FK
+        bool IsActive }
+    CABIN_CLASS { string Code PK
+        string Name
+        int SortOrder }
+    SEAT_CATEGORY { string Code PK
+        string Name }
+    AIRCRAFT_CABIN { int Id PK
+        int AircraftId FK
+        string CabinClassCode FK
+        int FirstRow
+        int LastRow
+        string LayoutPattern }
+    AIRCRAFT_SEAT { int Id PK
+        int AircraftCabinId FK
+        int RowNo
+        string ColumnLetter
+        string SeatNumber "computed"
+        string SeatCategoryCode FK
+        string SeatPosition
+        bool IsBlocked }
+    FLIGHT { int Id PK
+        string FlightNumber
+        int AircraftId FK
+        int OriginAirportId FK
+        int DestinationAirportId FK
+        datetime DepartureUtc
+        datetime ArrivalUtc
+        string Status
+        timestamp RowVersion }
+    FLIGHT_CABIN { int Id PK
+        int FlightId FK
+        string CabinClassCode FK
+        int SeatsTotal
+        int SeatsBooked
+        int SeatsHeld
+        decimal BaseFare
+        int CabinBagKg
+        int CheckedBagsIncluded
+        int CheckedBagKg
+        timestamp RowVersion }
+    FLIGHT_SEAT_FEE { int FlightId PK, FK
+        string SeatCategoryCode PK, FK
+        decimal Fee }
+    ANCILLARY_PRODUCT { int Id PK
+        string Code UK
+        string Type
+        string Name
+        string Scope
+        int MaxPerPassenger
+        int WeightKg
+        bool IsActive }
+    FLIGHT_ANCILLARY { int Id PK
+        int FlightId FK
+        int AncillaryProductId FK
+        decimal Price
+        bool IsAvailable }
+    USER { guid Id PK
+        string Email UK
+        string PasswordHash
+        string FullName
+        string Phone
+        string Role
+        bool IsActive
+        int FailedLoginCount
+        datetime LockoutEndUtc
+        datetime CreatedAtUtc }
+    BOOKING { guid Id PK
+        string Pnr UK
+        guid UserId FK
+        string TripType
+        string Status
+        decimal Subtotal
+        decimal DiscountAmount
+        decimal SeatFeesTotal
+        decimal AncillaryTotal
+        decimal TaxAmount
+        decimal TotalAmount
+        string Currency
+        string IdempotencyKey
+        string Fingerprint
+        datetime ExpiresAtUtc
+        datetime CreatedAtUtc
+        datetime ConfirmedAtUtc
+        timestamp RowVersion }
+    BOOKING_SEGMENT { int Id PK
+        guid BookingId FK
+        int FlightId FK
+        string Direction
+        int SequenceNo
+        string CabinClassCode FK
+        decimal FarePerAdult
+        int IncludedCheckedBags
+        int IncludedBagKg
+        int IncludedCabinBagKg }
+    PASSENGER { int Id PK
+        guid BookingId FK
+        string PassengerType
+        string FirstName
+        string LastName
+        date DateOfBirth
+        string Gender
+        string Nationality }
+    SEAT_RESERVATION { guid Id PK
+        int BookingSegmentId FK
+        int FlightId FK
+        int PassengerId FK
+        int AircraftSeatId FK
+        string Status
+        decimal FeeCharged
+        datetime CreatedAtUtc }
+    BOOKING_ANCILLARY { int Id PK
+        int PassengerId FK
+        int BookingSegmentId FK "null = whole trip"
+        int AncillaryProductId FK
+        int Quantity
+        decimal UnitPrice }
+    TICKET { int Id PK
+        int PassengerId FK, UK
+        string TicketNumber UK
+        datetime IssuedAtUtc }
+    PAYMENT { guid Id PK
+        guid BookingId FK
+        decimal Amount
+        string Currency
+        string Status
+        string Provider
+        string ProviderReference
+        string PaymentToken
+        string CardBrand
+        string CardLast4
+        string IdempotencyKey UK
+        string FailureReason
+        datetime CreatedAtUtc
+        datetime CompletedAtUtc }
+    PROMOTION { int Id PK
+        string Title
+        string Description
+        string DiscountType
+        decimal DiscountValue
+        decimal MaxDiscountAmount
+        decimal MinFare
+        string CabinClassCode FK
+        int OriginAirportId FK
+        int DestinationAirportId FK
+        datetime ValidFromUtc
+        datetime ValidToUtc
+        bool IsActive }
+    COUPON_CODE { int Id PK
+        int PromotionId FK
+        string Code UK
+        int MaxRedemptions
+        int RedeemedCount
+        int PerUserLimit
+        bool IsActive }
+    PROMOTION_REDEMPTION { int Id PK
+        int CouponCodeId FK
+        guid BookingId FK, UK
+        decimal DiscountApplied
+        string Status
+        datetime CreatedAtUtc }
+    AUDIT_LOG { long Id PK
+        guid UserId FK
+        string Action
+        string EntityName
+        string EntityId
+        string Details
+        datetime CreatedAtUtc }
